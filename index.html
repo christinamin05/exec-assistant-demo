@@ -60,6 +60,11 @@ button.go{font:inherit;font-weight:600;border:0;border-radius:8px;padding:.6rem 
 .err{color:var(--bad);font-size:.88rem;min-height:1.2em;margin:0}
 footer{margin-top:1.25rem;color:var(--muted);font-size:.85rem}
 [hidden]{display:none!important}
+.calcard label{display:grid;gap:.2rem;font-size:.88rem;color:var(--muted);margin-top:.6rem}
+.calcard hr{border:0;border-top:1px solid var(--line);margin:1rem 0 .2rem}
+.calcard input[type=file]{font:inherit;max-width:100%;color:var(--ink)}
+.help{font-size:.85rem;color:var(--muted);margin:.5rem 0 0}
+.status{font-weight:600;min-height:1.3em;margin:.6rem 0 0}
 .btns{display:flex;gap:.5rem;flex-wrap:wrap}
 .alt{font:inherit;border:1px solid var(--line);background:var(--surface);color:var(--ink);border-radius:8px;padding:.6rem 1rem;cursor:pointer}
 .alt.del{color:var(--bad);border-color:var(--bad)}
@@ -210,6 +215,31 @@ footer{margin-top:1.25rem;color:var(--muted);font-size:.85rem}
             <button class="alt del" type="button" id="del" hidden>Delete event</button>
           </div>
         </form>
+      </section>
+
+      <section class="card calcard" aria-labelledby="cal-h">
+        <h2 id="cal-h">Calendar files</h2>
+        <p class="help" style="margin-top:0">Export saves events as a .ics file that opens in Outlook, Google Calendar, or Apple Calendar. Import reads a .ics file into this page.</p>
+        <div class="btns" style="margin-top:.6rem">
+          <button class="alt" type="button" id="exp1">Export Executive 1</button>
+          <button class="alt" type="button" id="exp2">Export Executive 2</button>
+          <button class="alt" type="button" id="expAll">Export both</button>
+        </div>
+        <hr>
+        <label>Import a .ics file
+          <input type="file" id="icsFile" accept=".ics,text/calendar">
+        </label>
+        <div class="row">
+          <label>Assign to
+            <select id="impExec"><option value="1">Executive 1</option><option value="2">Executive 2</option></select>
+          </label>
+          <label>Business
+            <select id="impFirm"><option value="law">Law firm</option><option value="cap">Capital firm</option></select>
+          </label>
+        </div>
+        <p class="help">These two settings apply only when the file doesn't say who an event belongs to. Time zones are read as your local time, all-day events are skipped, and recurring events appear once.</p>
+        <p class="help"><strong>Files are read in your browser and never uploaded.</strong> Still, use sample files only on this public demo.</p>
+        <p class="status" id="calStatus" aria-live="polite"></p>
       </section>
     </div>
   </div>
@@ -462,6 +492,114 @@ function render() {
   const conf = findConflicts(selected);
   renderTabs(); renderTimeline(conf); renderConflicts(conf);
 }
+
+const uidOf = e => e.icsUid || `demo-${e.id}@exec-assistant-demo`;
+const icsEsc = t => String(t).replace(/\\/g, "\\\\").replace(/;/g, "\\;").replace(/,/g, "\\,").replace(/\r?\n/g, "\\n");
+const icsUnesc = t => String(t).replace(/\\([nN,;\\])/g, (m, c) => c.toLowerCase() === "n" ? "\n" : c);
+const icsFold = l => { let out = "", r = l; while (r.length > 73) { out += r.slice(0, 73) + "\r\n "; r = r.slice(73); } return out + r; };
+const icsDT = (key, m) => key.replace(/-/g, "") + "T" + pad(Math.floor(m / 60)) + pad(m % 60) + "00";
+
+function buildIcs(list, name) {
+  const stamp = new Date().toISOString().replace(/[-:]/g, "").replace(/\.\d+/, "");
+  const L = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Two-firm schedule check demo//EN",
+    "CALSCALE:GREGORIAN", "METHOD:PUBLISH", "X-WR-CALNAME:" + icsEsc(name)];
+  list.forEach(e => {
+    L.push("BEGIN:VEVENT", "UID:" + uidOf(e), "DTSTAMP:" + stamp,
+      "DTSTART:" + icsDT(e.date, e.s), "DTEND:" + icsDT(e.date, e.e),
+      "SUMMARY:" + icsEsc(e.title), "CATEGORIES:" + icsEsc(FIRM[e.firm]),
+      "DESCRIPTION:" + icsEsc(`${FIRM[e.firm]}. Executive ${e.x}.${e.fixed ? " Fixed (cannot move)." : ""}`),
+      "X-DEMO-FIRM:" + e.firm, "X-DEMO-EXEC:" + e.x, "X-DEMO-FIXED:" + (e.fixed ? 1 : 0));
+    if (e.fixed) L.push("BEGIN:VALARM", "ACTION:DISPLAY", "DESCRIPTION:" + icsEsc("Fixed: " + e.title), "TRIGGER:-P1D", "END:VALARM");
+    L.push("END:VEVENT");
+  });
+  L.push("END:VCALENDAR");
+  return L.map(icsFold).join("\r\n") + "\r\n";
+}
+
+function download(name, text) {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([text], { type: "text/calendar;charset=utf-8" }));
+  a.download = name; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+function exportIcs(which) {
+  const list = events.filter(e => which === "all" || e.x === which)
+    .sort((a, b) => a.date.localeCompare(b.date) || a.s - b.s);
+  const label = which === "all" ? "Both executives" : "Executive " + which;
+  if (!list.length) { $("calStatus").textContent = `No events to export for ${label}.`; return; }
+  download("schedule-" + (which === "all" ? "both" : "executive-" + which) + ".ics", buildIcs(list, label + " (demo)"));
+  $("calStatus").textContent = `Exported ${list.length} event${list.length > 1 ? "s" : ""} for ${label}.`;
+}
+
+function parseIcsDate(v) {
+  const m = /^(\d{4})(\d{2})(\d{2})(?:T(\d{2})(\d{2})(\d{2})?(Z)?)?$/.exec((v || "").trim());
+  if (!m) return null;
+  if (m[4] === undefined) return { allDay: true };
+  const a = [+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +(m[6] || 0)];
+  return { d: m[7] ? new Date(Date.UTC(...a)) : new Date(...a) };
+}
+
+function parseIcs(text, defaults) {
+  const lines = text.replace(/\r?\n[ \t]/g, "").split(/\r?\n/);
+  const list = [], stats = { allDay: 0, recurring: 0, bad: 0 };
+  let cur = null, inAlarm = false;
+  const finish = c => {
+    if (c.RRULE) stats.recurring++;
+    const a = parseIcsDate(c.DTSTART), b = parseIcsDate(c.DTEND);
+    if (!a) { stats.bad++; return; }
+    if (a.allDay) { stats.allDay++; return; }
+    const day = iso(a.d), st = a.d.getHours() * 60 + a.d.getMinutes();
+    let en = b && b.d ? (iso(b.d) === day ? b.d.getHours() * 60 + b.d.getMinutes() : 1439) : st + 30;
+    if (en <= st) en = Math.min(st + 30, 1439);
+    const cats = (c.CATEGORIES || "").toLowerCase();
+    const firm = c["X-DEMO-FIRM"] in FIRM ? c["X-DEMO-FIRM"] : cats.includes("law") ? "law" : cats.includes("capital") ? "cap" : defaults.firm;
+    const x = ["1", "2"].includes(c["X-DEMO-EXEC"]) ? c["X-DEMO-EXEC"] : defaults.x;
+    list.push({ date: day, s: st, e: en, firm, x, fixed: c["X-DEMO-FIXED"] === "1",
+      title: icsUnesc(c.SUMMARY || "").trim().slice(0, 60) || "Untitled",
+      icsUid: (c.UID || "").slice(0, 200) || null });
+  };
+  for (const line of lines) {
+    if (line === "BEGIN:VEVENT") { cur = {}; continue; }
+    if (line === "END:VEVENT") { if (cur) finish(cur); cur = null; continue; }
+    if (!cur) continue;
+    if (line === "BEGIN:VALARM") { inAlarm = true; continue; }
+    if (line === "END:VALARM") { inAlarm = false; continue; }
+    if (inAlarm) continue;
+    const i = line.indexOf(":");
+    if (i < 1) continue;
+    cur[line.slice(0, i).split(";")[0].toUpperCase()] = line.slice(i + 1);
+  }
+  return { list, stats };
+}
+
+async function importIcs(file) {
+  const st = $("calStatus");
+  if (!file) return;
+  if (file.size > 1e6) { st.textContent = "That file is over 1 MB. Try a smaller export."; return; }
+  const text = await file.text();
+  if (!/BEGIN:VCALENDAR/i.test(text)) { st.textContent = "That doesn't look like a calendar (.ics) file."; return; }
+  const { list, stats } = parseIcs(text, { firm: $("impFirm").value, x: $("impExec").value });
+  let added = 0, dup = 0, first = null;
+  list.slice(0, 500).forEach(n => {
+    if (n.icsUid && events.some(v => uidOf(v) === n.icsUid)) { dup++; return; }
+    events.push({ id: ++uid, ...n }); added++;
+    if (!first || n.date < first) first = n.date;
+  });
+  if (first) { selected = first; viewMonth = new Date(parse(first).getFullYear(), parse(first).getMonth(), 1); weekStart = sow(parse(first)); }
+  const notes = [];
+  if (dup) notes.push(`${dup} already here`);
+  if (stats.allDay) notes.push(`${stats.allDay} all-day skipped`);
+  if (stats.recurring) notes.push(`${stats.recurring} recurring shown once`);
+  if (stats.bad) notes.push(`${stats.bad} unreadable`);
+  st.textContent = `Imported ${added} event${added === 1 ? "" : "s"}` + (notes.length ? " (" + notes.join(", ") + ")." : ".");
+  render();
+}
+
+$("exp1").onclick = () => exportIcs("1");
+$("exp2").onclick = () => exportIcs("2");
+$("expAll").onclick = () => exportIcs("all");
+$("icsFile").onchange = ev => { const f = ev.target.files[0]; ev.target.value = ""; importIcs(f); };
 
 const toTime = m => pad(Math.floor(m / 60)) + ":" + pad(m % 60);
 function startEdit(e) {

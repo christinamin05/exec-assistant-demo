@@ -12,6 +12,9 @@ A small proof of concept showing how an assistant supporting two executives acro
 - Suggests which event to move, or tells the assistant to ask the executive when it's unclear. Overlaps are checked per executive.
 - Lets you add events, and click any event in Day or Week view to change its time, title, executive, or date, or delete it
 
+- Exports each executive's schedule (or both) as a standard `.ics` file for Outlook, Google Calendar, or Apple Calendar
+- Imports a `.ics` file into the page and checks it for conflicts (read in the browser, never uploaded)
+
 ## Important
 
 All data is **made-up sample data**. Never enter real client, case, or deal information. Nothing is saved or sent anywhere; refreshing resets the page.
