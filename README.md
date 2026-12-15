@@ -1,14 +1,16 @@
 # Two-Firm Schedule Check (Demo)
 
-A small proof of concept showing how an assistant supporting one executive across two businesses can spot scheduling conflicts early.
+A small proof of concept showing how an assistant supporting two executives across two businesses can spot scheduling conflicts early.
 
 ## What it does
 
-- Shows a day view with two lanes, one per business
+- Shows Day, Week, and Month views
+- Day view has one lane per executive; colors show which business each event belongs to
+- Filter by Executive 1, Executive 2, or both
 - Marks fixed items (court dates, hard deadlines) with a thick left edge
 - Flags overlapping events, with an optional 15 or 30 minute buffer
-- Suggests which event to move, or tells the assistant to ask the executive when it's unclear
-- Lets you add and remove events to try different scenarios
+- Suggests which event to move, or tells the assistant to ask the executive when it's unclear. Overlaps are checked per executive.
+- Lets you add events, and click any event in Day or Week view to change its time, title, executive, or date, or delete it
 
 ## Important
 
