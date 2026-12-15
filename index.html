@@ -59,6 +59,27 @@ form label{display:grid;gap:.2rem;font-size:.88rem;color:var(--muted)}
 button.go{font:inherit;font-weight:600;border:0;border-radius:8px;padding:.6rem 1rem;background:var(--ink);color:var(--bg);cursor:pointer}
 .err{color:var(--bad);font-size:.88rem;min-height:1.2em;margin:0}
 footer{margin-top:1.25rem;color:var(--muted);font-size:.85rem}
+[hidden]{display:none!important}
+.seg{display:flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.seg button{font:inherit;border:0;background:var(--surface);color:var(--ink);padding:.45rem .9rem;cursor:pointer}
+.seg button[aria-pressed="true"]{background:var(--ink);color:var(--bg)}
+.mhead{display:flex;align-items:center;justify-content:space-between;gap:.5rem;margin-bottom:.6rem}
+.mhead h2{margin:0}
+.mnav{display:flex;gap:.4rem}
+.mnav button{font:inherit;border:1px solid var(--line);background:var(--surface);color:var(--ink);border-radius:6px;padding:.3rem .7rem;cursor:pointer}
+.mg{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px}
+.dow{font-size:.78rem;color:var(--muted);text-align:center;padding:.2rem 0}
+.cell{min-height:96px;border:1px solid var(--line);border-radius:6px;background:var(--surface);color:var(--ink);padding:.25rem;text-align:left;font:inherit;cursor:pointer;display:flex;flex-direction:column;gap:2px;overflow:hidden}
+.cell.out{opacity:.45}
+.cell.sel{outline:2px solid var(--cap)}
+.cell.bad{border-color:var(--bad);background:var(--bad-bg)}
+.cell .d{font-size:.8rem;font-weight:600;display:flex;justify-content:space-between;align-items:center}
+.cell.today .num{background:var(--ink);color:var(--bg);border-radius:50%;width:1.4rem;height:1.4rem;display:inline-grid;place-items:center}
+.chip{font-size:.68rem;line-height:1.25;padding:1px 4px;border-radius:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.chip.law{background:var(--law-bg);color:var(--law)} .chip.cap{background:var(--cap-bg);color:var(--cap)}
+.more{font-size:.68rem;color:var(--muted)}
+.warn{color:var(--bad);font-size:.72rem;font-weight:700}
+@media(max-width:560px){.cell{min-height:60px}.chip{font-size:0;height:6px;padding:0}}
 @media(prefers-reduced-motion:no-preference){.ev{transition:border-color .15s}}
 </style>
 </head>
@@ -66,13 +87,17 @@ footer{margin-top:1.25rem;color:var(--muted);font-size:.85rem}
 <div class="wrap">
   <header>
     <h1>Two-firm schedule check</h1>
-    <p>Two executive, two businesses. See court dates and deal deadlines side by side, and catch overlaps before they become problems.</p>
+    <p>One executive, two businesses. See court dates and deal deadlines side by side, and catch overlaps before they become problems.</p>
   </header>
 
   <p class="notice"><strong>Demo only.</strong> All entries are made-up sample data. Do not enter real client names, case details, or deal information. Nothing is saved or sent anywhere; refreshing the page resets it.</p>
 
   <div class="bar">
     <div class="tabs" id="tabs" role="tablist" aria-label="Day"></div>
+    <div class="seg" role="group" aria-label="View">
+      <button type="button" id="vDay" aria-pressed="true">Day</button>
+      <button type="button" id="vMonth" aria-pressed="false">Month</button>
+    </div>
     <label class="buffer">Travel/prep buffer
       <select id="buffer">
         <option value="0">None</option>
@@ -83,7 +108,24 @@ footer{margin-top:1.25rem;color:var(--muted);font-size:.85rem}
   </div>
 
   <div class="grid">
-    <section class="card" aria-labelledby="tl-h">
+    <section class="card" id="monthCard" aria-labelledby="mo-h" hidden>
+      <div class="mhead">
+        <h2 id="mo-h"></h2>
+        <div class="mnav">
+          <button type="button" id="mPrev" aria-label="Previous month">&lsaquo;</button>
+          <button type="button" id="mToday">Today</button>
+          <button type="button" id="mNext" aria-label="Next month">&rsaquo;</button>
+        </div>
+      </div>
+      <div class="legend">
+        <span><span class="dot" style="background:var(--law)"></span>Law firm</span>
+        <span><span class="dot" style="background:var(--cap)"></span>Capital firm</span>
+        <span>Red day = overlap. Click a day to open it.</span>
+      </div>
+      <div class="mg" id="mg"></div>
+    </section>
+
+    <section class="card" id="dayCard" aria-labelledby="tl-h">
       <h2 id="tl-h">Day view</h2>
       <div class="legend">
         <span><span class="dot" style="background:var(--law)"></span>Law firm</span>
@@ -155,9 +197,14 @@ let events = [
   add(3, "law", "Filing deadline, 5p", "16:30", "17:00", true),
   add(3, "cap", "Closing call", "16:00", "17:00"),
   add(4, "cap", "Lunch with broker", "12:00", "13:30"),
+  add(9, "law", "Trial prep (sample)", "09:00", "12:00", true),
+  add(9, "cap", "Investor call", "11:00", "12:00"),
+  add(12, "cap", "Quarterly review", "10:00", "11:30"),
+  add(16, "law", "Settlement conference (sample)", "13:00", "15:00", true),
 ];
 
-let selected = iso(base);
+let selected = iso(base), view = "day";
+let viewMonth = new Date(base.getFullYear(), base.getMonth(), 1);
 const $ = id => document.getElementById(id);
 
 function findConflicts(date) {
@@ -181,8 +228,14 @@ function suggestion(a, b) {
 
 function renderTabs() {
   const tabs = $("tabs"); tabs.innerHTML = "";
-  for (let i = 0; i < 7; i++) {
-    const d = dayAt(i), key = iso(d), n = findConflicts(key).length;
+  const days = [];
+  for (let i = 0; i < 7; i++) days.push(dayAt(i));
+  if (!days.some(d => iso(d) === selected)) {
+    const [sy, sm, sd] = selected.split("-").map(Number);
+    days.unshift(new Date(sy, sm - 1, sd));
+  }
+  days.forEach(d => {
+    const key = iso(d), n = findConflicts(key).length;
     const b = document.createElement("button");
     b.className = "tab"; b.type = "button"; b.setAttribute("role", "tab");
     b.setAttribute("aria-selected", key === selected);
@@ -190,7 +243,7 @@ function renderTabs() {
     b.querySelector("small").innerHTML = n ? `<span class="n">${n} conflict${n > 1 ? "s" : ""}</span>` : "Clear";
     b.onclick = () => { selected = key; render(); };
     tabs.appendChild(b);
-  }
+  });
 }
 
 function renderTimeline(conf) {
@@ -236,13 +289,85 @@ function renderConflicts(conf) {
   box.appendChild(ul);
 }
 
+function renderMonth() {
+  const y = viewMonth.getFullYear(), m = viewMonth.getMonth();
+  $("mo-h").textContent = viewMonth.toLocaleDateString(undefined, { month: "long", year: "numeric" });
+  const g = $("mg"); g.innerHTML = "";
+  ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].forEach(n => {
+    const h = document.createElement("div"); h.className = "dow"; h.textContent = n; g.appendChild(h);
+  });
+  const lead = new Date(y, m, 1).getDay();
+  const total = Math.ceil((lead + new Date(y, m + 1, 0).getDate()) / 7) * 7;
+  for (let i = 0; i < total; i++) {
+    const d = new Date(y, m, 1 - lead + i), key = iso(d);
+    const evs = events.filter(e => e.date === key).sort((a, b) => a.s - b.s);
+    const n = findConflicts(key).length;
+    const c = document.createElement("button");
+    c.type = "button";
+    c.className = "cell" + (d.getMonth() !== m ? " out" : "") + (key === iso(base) ? " today" : "") +
+      (key === selected ? " sel" : "") + (n ? " bad" : "");
+    c.setAttribute("aria-label", `${d.toDateString()}: ${evs.length} events${n ? ", " + n + " conflicts" : ""}`);
+    const top = document.createElement("span"); top.className = "d";
+    const num = document.createElement("span"); num.className = "num"; num.textContent = d.getDate();
+    top.appendChild(num);
+    if (n) { const w = document.createElement("span"); w.className = "warn"; w.textContent = "!" + n; top.appendChild(w); }
+    c.appendChild(top);
+    evs.slice(0, 3).forEach(e => {
+      const ch = document.createElement("span"); ch.className = "chip " + e.firm;
+      ch.textContent = fmt(e.s) + " " + e.title; c.appendChild(ch);
+    });
+    if (evs.length > 3) {
+      const mo = document.createElement("span"); mo.className = "more"; mo.textContent = `+${evs.length - 3} more`; c.appendChild(mo);
+    }
+    c.onclick = () => { selected = key; view = "day"; render(); };
+    g.appendChild(c);
+  }
+}
+
+function renderMonthConflicts() {
+  const box = $("conflicts"); box.innerHTML = "";
+  const y = viewMonth.getFullYear(), m = viewMonth.getMonth() + 1;
+  const ul = document.createElement("ul"); ul.className = "clist";
+  [...new Set(events.map(e => e.date))].sort().forEach(k => {
+    const [ky, km, kd] = k.split("-").map(Number);
+    if (ky !== y || km !== m) return;
+    findConflicts(k).forEach(([a, b]) => {
+      const li = document.createElement("li");
+      const head = document.createElement("strong");
+      head.textContent = new Date(ky, km - 1, kd).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" }) + ": ";
+      li.append(head, `${a.title} (${span(a)}) overlaps ${b.title} (${span(b)}).`);
+      const fix = document.createElement("span"); fix.className = "fix"; fix.textContent = suggestion(a, b);
+      li.appendChild(fix); ul.appendChild(li);
+    });
+  });
+  if (!ul.children.length) {
+    const p = document.createElement("p"); p.className = "clear"; p.textContent = "No overlaps this month.";
+    box.appendChild(p); return;
+  }
+  box.appendChild(ul);
+}
+
 function render() {
+  const month = view === "month";
+  $("monthCard").hidden = !month; $("dayCard").hidden = month; $("tabs").hidden = month;
+  $("vDay").setAttribute("aria-pressed", String(!month));
+  $("vMonth").setAttribute("aria-pressed", String(month));
+  $("cf-h").textContent = month ? "Conflicts this month" : "Conflicts";
+  if (month) { renderMonth(); renderMonthConflicts(); return; }
   const conf = findConflicts(selected);
   renderTabs(); renderTimeline(conf); renderConflicts(conf);
 }
 
 $("buffer").onchange = render;
-$("date").value = selected; $("date").min = iso(dayAt(0)); $("date").max = iso(dayAt(6));
+$("vDay").onclick = () => { view = "day"; render(); };
+$("vMonth").onclick = () => {
+  const [y, m] = selected.split("-").map(Number);
+  viewMonth = new Date(y, m - 1, 1); view = "month"; render();
+};
+$("mPrev").onclick = () => { viewMonth = new Date(viewMonth.getFullYear(), viewMonth.getMonth() - 1, 1); render(); };
+$("mNext").onclick = () => { viewMonth = new Date(viewMonth.getFullYear(), viewMonth.getMonth() + 1, 1); render(); };
+$("mToday").onclick = () => { viewMonth = new Date(base.getFullYear(), base.getMonth(), 1); render(); };
+$("date").value = selected;
 $("form").onsubmit = ev => {
   ev.preventDefault();
   const s = mins($("start").value), e = mins($("end").value), err = $("err");
@@ -251,6 +376,7 @@ $("form").onsubmit = ev => {
   events.push({ id: ++uid, date: $("date").value, firm: $("firm").value,
     title: $("title").value.trim(), s, e, fixed: $("fixed").checked });
   selected = $("date").value;
+  { const [y, m] = selected.split("-").map(Number); viewMonth = new Date(y, m - 1, 1); }
   $("title").value = ""; $("fixed").checked = false;
   render();
 };
